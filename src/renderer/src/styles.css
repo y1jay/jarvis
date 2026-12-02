@@ -358,3 +358,8 @@ button { font: inherit; color: inherit; }
 .cf-err { color: #ff8f9c; text-shadow: 0 0 6px rgba(255, 122, 138, 0.4); }
 
 .orb-code { font: 600 13px ui-monospace, Menlo, monospace; letter-spacing: -0.5px; }
+
+/* 바탕화면 홀로그램 — 배경 없이 홀로그램만 (창 테두리·그림자 없음) */
+html.orb-mode, html.orb-mode body, html.orb-mode #root { background: transparent !important; overflow: hidden; }
+.orb-stage { position: fixed; inset: 0; cursor: grab; filter: drop-shadow(0 0 6px rgba(56, 214, 255, 0.85)) drop-shadow(0 0 18px rgba(56, 214, 255, 0.35)); }
+.orb-stage:active { cursor: grabbing; }

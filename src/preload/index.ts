@@ -179,6 +179,22 @@ const api = {
     favorite: (voiceId: string, on: boolean) => invoke<string[]>('tts:favorite', voiceId, on),
     onState: (cb: (s: { engine: string; state: string; message?: string; progress?: number }) => void) => on('tts:state', cb)
   },
+  orb: {
+    set: (out: boolean) => invoke<string>('orb:set', out),
+    isOpen: () => invoke<boolean>('orb:isOpen'),
+    onChanged: (cb: (open: boolean) => void) => on('orb:changed', cb),
+    /** JARVIS 창 → 바탕화면 홀로그램: 상태 넘기기 */
+    push: (p: { state?: string; level?: number; working?: boolean }) => ipcRenderer.send('orb:push', p),
+    onNeedState: (cb: () => void) => on('orb:need-state', cb),
+    /** 바탕화면 홀로그램 창에서 쓰는 것 */
+    onState: (cb: (p: { state?: string; level?: number; working?: boolean }) => void) => on('orb:state', cb),
+    ready: () => ipcRenderer.send('orb:ready'),
+    drag: (phase: 'start' | 'move' | 'end') => ipcRenderer.send('orb:drag', phase),
+    pass: (on: boolean) => ipcRenderer.send('orb:pass', on),
+    resize: (factor: number) => ipcRenderer.send('orb:resize', factor),
+    menu: () => ipcRenderer.send('orb:menu'),
+    openMain: () => ipcRenderer.send('orb:main')
+  },
   win: {
     minimize: () => invoke<void>('win:minimize'),
     toggleMaximize: () => invoke<void>('win:toggleMaximize'),

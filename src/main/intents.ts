@@ -144,6 +144,19 @@ export function parsePanelIntent(t: string): boolean | null {
 }
 
 /**
+ * "홀로그램 바탕화면에 꺼내줘" → 'out' / "홀로그램 다시 넣어줘" → 'in'
+ * 시키는 말만 (묻거나 말리는 말은 아님)
+ */
+export function parseOrbIntent(t: string): 'out' | 'in' | null {
+  const s = t.replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '')
+  if (!/(홀로그램|홀로|자비스\s*구슬|코어)/.test(s)) return null
+  if (/(왜|말라|말고|지\s*마|지\s*말|\?$|었어|았어|냐$)/.test(s)) return null
+  if (/(다시\s*넣|집어\s*넣|넣어|돌려\s*놔|돌려\s*놓|원래\s*대로|원래\s*자리|합쳐|안으로|들여\s*놔|닫아|치워)/.test(s)) return 'in'
+  if (/(바탕\s*화면|데스크톱|꺼내|빼\s*내|빼\s*줘|빼\s*서|분리|따로\s*띄|밖으로|떼\s*어|떼\s*줘)/.test(s)) return 'out'
+  return null
+}
+
+/**
  * 선택지 질문에 대한 대답이 '고르기'가 아니라 다른 요청인지 ("그거 말고 인터넷에서 찾아봐", "유나 말곤 없어?", "그냥 됐어")
  * 짧거나 알아듣기 힘든 말(인식 실수)은 다시 묻고, 분명히 다른 말을 하면 새 요청으로 처리한다
  */

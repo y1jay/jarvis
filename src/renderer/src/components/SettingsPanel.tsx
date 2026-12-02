@@ -91,6 +91,10 @@ export function SettingsPanel({ settings, onSettings }: { settings: JarvisSettin
           "자비스" 호출어 대기
         </label>
         <label className="set-check">
+          <input type="checkbox" checked={settings.voice.nameOnly !== false} onChange={(e) => void up({ voice: { nameOnly: e.target.checked } })} />
+          이름을 부를 때만 듣기 (대답 뒤 이어 듣지 않음)
+        </label>
+        <label className="set-check">
           <input type="checkbox" checked={settings.voice.ttsEnabled} onChange={(e) => void up({ voice: { ttsEnabled: e.target.checked } })} />
           음성으로 답변
         </label>

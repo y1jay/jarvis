@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApprovalRequest, JarvisSettings, JobInfo, SessionInfo } from '../../shared/types'
 import { PROVIDER_LABEL } from '../../shared/types'
 import { applyEvent, assistantTurn, userTurn, type Turn } from './lib/chat'
+import { linkOrb } from './hologram/orbLink'
 import { HologramScene } from './hologram/HologramScene'
 import { HandTracker } from './vision/handTracker'
 import type { HandState } from './vision/gestures'
@@ -183,7 +184,11 @@ export function App(): ReactNode {
   useEffect(() => {
     if (!ready || !stageRef.current || holo.current) return
     holo.current = new HologramScene(stageRef.current)
+    // 바탕화면에 꺼내 둔 홀로그램도 똑같이 움직이게 상태를 넘긴다
+    const link = linkOrb(holo.current, window.jarvis.orb)
+    const offNeed = window.jarvis.orb.onNeedState(() => link.resend())
     return () => {
+      offNeed()
       holo.current?.dispose()
       holo.current = null
     }
@@ -356,7 +361,7 @@ export function App(): ReactNode {
       return
     }
     voice.current ??= new VoiceEngine(
-      { model: s.voice.sttModel, language: s.voice.language, wakeWords: effectiveWakeWords(s.assistantName, s.voice.wakeWords), wakeWordEnabled: s.voice.wakeWordEnabled, ttsVoice: s.voice.ttsVoice, ttsRate: s.voice.ttsRate, ttsPitch: s.voice.ttsPitch, inputDeviceId: s.voice.inputDeviceId, bargeIn: s.voice.bargeIn, neural: s.voice.ttsVoiceId !== 'system', voiceKey: s.voice.ttsVoiceId },
+      { model: s.voice.sttModel, language: s.voice.language, wakeWords: effectiveWakeWords(s.assistantName, s.voice.wakeWords), wakeWordEnabled: s.voice.wakeWordEnabled, nameOnly: s.voice.nameOnly !== false, ttsVoice: s.voice.ttsVoice, ttsRate: s.voice.ttsRate, ttsPitch: s.voice.ttsPitch, inputDeviceId: s.voice.inputDeviceId, bargeIn: s.voice.bargeIn, neural: s.voice.ttsVoiceId !== 'system', voiceKey: s.voice.ttsVoiceId },
       {
         onPhase: (p) => {
           setPhase(p)
@@ -408,7 +413,7 @@ export function App(): ReactNode {
       void voice.current.start()
     }
     lastMic.current = mic
-    voice.current.updateOptions({ wakeWords: effectiveWakeWords(settings.assistantName, settings.voice.wakeWords), wakeWordEnabled: settings.voice.wakeWordEnabled, ttsVoice: settings.voice.ttsVoice, ttsRate: settings.voice.ttsRate, ttsPitch: settings.voice.ttsPitch, bargeIn: settings.voice.bargeIn, neural: settings.voice.ttsVoiceId !== 'system', voiceKey: settings.voice.ttsVoiceId })
+    voice.current.updateOptions({ wakeWords: effectiveWakeWords(settings.assistantName, settings.voice.wakeWords), wakeWordEnabled: settings.voice.wakeWordEnabled, nameOnly: settings.voice.nameOnly !== false, ttsVoice: settings.voice.ttsVoice, ttsRate: settings.voice.ttsRate, ttsPitch: settings.voice.ttsPitch, bargeIn: settings.voice.bargeIn, neural: settings.voice.ttsVoiceId !== 'system', voiceKey: settings.voice.ttsVoiceId })
   }, [settings])
 
   // ── 카메라 + 손 추적 ──
@@ -643,6 +648,9 @@ export function App(): ReactNode {
             </button>
             <button className={`orb ${cameraOn ? 'orb-on' : ''}`} data-testid="camera-toggle" onClick={() => void toggleCamera()} title="카메라 / 손 제스처">
               ◎
+            </button>
+            <button className="orb" data-testid="orb-out" onClick={() => void window.jarvis.orb.set(true)} title="홀로그램만 바탕화면에 꺼내기 (끌어서 옮기기 · 휠로 크기 · 두 번 누르면 창)">
+              ⇱
             </button>
             <button className={`orb ${popups.browser ? 'orb-on' : ''}`} data-testid="open-browser" onClick={() => openPopup('browser')} title="웹 (JARVIS 브라우저)">
               🌐

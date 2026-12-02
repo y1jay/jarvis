@@ -25,6 +25,12 @@ export interface VoiceOptions {
   voiceKey?: string
   /** 대답이 늦을 때 먼저 "네, 잠깐만요" 하기 (기본 켬) */
   fillers?: boolean
+  /**
+   * 이름을 부를 때만 듣기 (2026-11-27 사용자 요청: "이름 부르기 전까지는 듣지 마").
+   * 켜면 대답 뒤 45초 대화 이어 듣기와 질문 뒤 이어 듣기(keepAwake)를 하지 않는다.
+   * 틀어 둔 노래 가사가 명령으로 들어가는 것을 막는다. 이름만 부르면 그다음 한마디는 듣는다.
+   */
+  nameOnly?: boolean
 }
 
 export interface VoiceCallbacks {
@@ -388,6 +394,7 @@ export class VoiceEngine {
 
   /** 대화가 이어지는 중 — 주고받을 때마다 연장 */
   private touchConversation(): void {
+    if (this.opts.nameOnly) return // 이름을 부를 때만 듣기: 대화를 이어 두지 않는다
     this.convoUntil = performance.now() + VAD_TUNING.conversationMs
   }
 
@@ -410,7 +417,7 @@ export class VoiceEngine {
 
   /** 호출어 없이 다음 말을 바로 명령으로 받는다 (정지 직후 등) */
   keepAwake(ms = 10000): void {
-    if (!this.stream) return
+    if (!this.stream || this.opts.nameOnly) return
     // 아직 말하는 중이면, 말이 다 끝난 시점부터 ms 동안 이어서 듣는다
     if (this.phase === 'speaking' || this.queueRunning || this.queue.length) this.followUpMs = Math.max(this.followUpMs, ms)
     this.awakeUntil = Math.max(this.awakeUntil, performance.now() + ms)

@@ -346,3 +346,72 @@ describe('말이 겹치지 않게', () => {
     expect(spoken).toEqual(['네, 잠깐만요.', '다운로드 폴더를 열었어요.', '파일이 194개 있어요.'])
   })
 })
+
+describe('이름을 부를 때만 듣기 (nameOnly) — 노래 가사가 명령으로 들어가지 않게', () => {
+  beforeEach(() => {
+    vi.stubGlobal('speechSynthesis', { cancel: () => undefined, getVoices: () => [], speak: () => undefined })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  function make(replies: string[], nameOnly: boolean) {
+    const commands: string[] = []
+    const wakes: number[] = []
+    const e = new VoiceEngine(
+      { model: 'x', language: 'korean', wakeWords: ['프라이데이'], wakeWordEnabled: true, nameOnly, ttsVoice: null, ttsRate: 1 },
+      { onPhase: () => undefined, onLevel: () => undefined, onTranscript: () => undefined, onCommand: (t) => commands.push(t), onWake: () => wakes.push(1), onProgress: () => undefined, onError: () => undefined }
+    )
+    const p = e as unknown as Record<string, unknown>
+    p.stream = {}
+    p.ready = true
+    p.speakEndedAt = -1e9
+    p.earcon = () => undefined
+    let i = 0
+    p.transcribe = async () => replies[i++] ?? ''
+    ;(p.setPhase as (x: string) => void).call(e, 'sleeping')
+    const say = (): Promise<void> => (p.handleUtterance as (a: Float32Array) => Promise<void>).call(e, new Float32Array(16000))
+    return { e, commands, wakes, say }
+  }
+
+  it('명령 뒤 이어지는 말(노래 가사)은 이름 없이 받지 않는다', async () => {
+    vi.useFakeTimers()
+    const t = make(['프라이데이 다운로드 폴더 열어줘', '도움말', '헤디'], true)
+    await t.say()
+    expect(t.commands).toEqual(['다운로드 폴더 열어줘'])
+    await vi.advanceTimersByTimeAsync(3000)
+    await t.say()
+    await t.say()
+    expect(t.commands).toEqual(['다운로드 폴더 열어줘'])
+    expect(t.e.inConversation).toBe(false)
+  })
+
+  it('JARVIS 가 질문한 뒤에도(keepAwake) 이름 없이 받지 않는다', async () => {
+    const t = make(['아무 노래 가사'], true)
+    t.e.keepAwake(20000)
+    expect(t.e.inConversation).toBe(false)
+    await t.say()
+    expect(t.commands).toHaveLength(0)
+  })
+
+  it('이름만 부르면 그다음 한마디는 받는다', async () => {
+    vi.useFakeTimers()
+    const t = make(['프라이데이', '다운로드 폴더 열어줘', '노래 가사 한 줄'], true)
+    await t.say()
+    expect(t.wakes).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(2000)
+    await t.say()
+    expect(t.commands).toEqual(['다운로드 폴더 열어줘'])
+    await t.say()
+    expect(t.commands).toEqual(['다운로드 폴더 열어줘'])
+  })
+
+  it('끄면 예전처럼 대화를 이어서 듣는다', async () => {
+    vi.useFakeTimers()
+    const t = make(['프라이데이 다운로드 폴더 열어줘', '바탕화면도 열어줘'], false)
+    await t.say()
+    await vi.advanceTimersByTimeAsync(3000)
+    await t.say()
+    expect(t.commands).toEqual(['다운로드 폴더 열어줘', '바탕화면도 열어줘'])
+  })
+})

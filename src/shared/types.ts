@@ -115,6 +115,8 @@ export interface JarvisSettings {
   geminiUseGoogleLogin: boolean
   voice: {
     wakeWordEnabled: boolean
+    /** 이름을 부를 때만 듣기 — 대답 뒤 이어 듣지 않음 (노래 가사 오인 방지) */
+    nameOnly: boolean
     wakeWords: string[]
     ttsEnabled: boolean
     ttsVoice: string | null
@@ -146,6 +148,8 @@ export interface JarvisSettings {
     deviceId: string | null
   }
   alwaysOnTop: boolean
+  /** 바탕화면에 꺼내 둔 홀로그램 (창 없이 홀로그램만) */
+  orb: { open: boolean; x?: number; y?: number; size: number }
   /** 부르는 이름 ("헤이 ○○", "○○") — "자비스" 는 항상 함께 동작 */
   assistantName: string
   /** 앱이 켜지면 바로 마이크 대기 (창을 닫아도 뒤에서 듣는다) */

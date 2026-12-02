@@ -26,7 +26,8 @@ import { createJarvisTools, JARVIS_TOOL_NAMES } from './jarvisTools'
 import { mentionedProjects, needsPlanning, Orchestrator } from './orchestrator'
 import { ApprovalLexicon, ConversationLog, extractMemoryPrompt, jobToRecord, MemoryStore, parseMemoryExtraction } from './memory'
 import { JarvisBrowser, resolveSiteDef, SiteStore } from './browser'
-import { isAuthError, isContinuation, isOtherRequest, isRepeatRequest, parsePanelIntent, parseSideIntent, timeAnswer, parseProviderIntent, parseVoiceLearnIntent, parseSiteLoginIntent, parseVoiceIntent, splitTargets } from './intents'
+import { DesktopOrb } from './orb'
+import { isAuthError, isContinuation, isOtherRequest, isRepeatRequest, parseOrbIntent, parsePanelIntent, parseSideIntent, timeAnswer, parseProviderIntent, parseVoiceLearnIntent, parseSiteLoginIntent, parseVoiceIntent, splitTargets } from './intents'
 import { Asker, resolveChoice, type QuestionKind } from './asker'
 import { DeviceHub, parseDeviceIntent, type Platform } from './devices'
 import { androidReleasePlaybook, parseReleaseIntent } from './release'
@@ -54,6 +55,25 @@ let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
 const startHidden = process.argv.includes('--hidden') || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin)
+
+let orb: DesktopOrb | null = null
+
+/** 홀로그램을 바탕화면으로 꺼내기 / 창 안으로 넣기 */
+function setOrb(out: boolean, via: string): string {
+  if (!orb) return '아직 준비 중입니다.'
+  const before = orb.isOpen
+  if (out) {
+    orb.open()
+    // 큰 창은 숨긴다 (말로 부르면 홀로그램이 반응하고, 더블클릭하면 창이 열린다)
+    win?.hide()
+  } else {
+    orb.close()
+    showWindow()
+  }
+  if (before !== out) audit.record({ action: 'settings.changed', provider: 'jarvis', detail: { keys: ['orb'], before: { open: before }, after: { open: out }, via } })
+  send('orb:changed', out)
+  return out ? '홀로그램을 바탕화면에 꺼냈습니다. 끌어서 옮기고, 휠로 크기를 바꾸고, 두 번 누르면 창이 열립니다.' : '홀로그램을 창 안으로 넣었습니다.'
+}
 
 function showWindow(): void {
   if (!win) createWindow()
@@ -848,12 +868,14 @@ async function runTraining(items: ReturnType<typeof usableSamples>, auto: boolea
     const pcms = await trainer.decode(evalItems.map((x) => x.audio))
     const { mkdtempSync, symlinkSync } = await import('node:fs')
     const { tmpdir } = await import('node:os')
-    const md = mkdtempSync(join(tmpdir(), 'jarvis-eval-'))
+    // 지금 모델과 새 모델을 각각 다른 폴더에 둔다 — 지금 모델이 이미 '내 목소리' 모델이면 이름이 같아 부딪힌다 (EEXIST)
+    const mdCur = mkdtempSync(join(tmpdir(), 'jarvis-eval-'))
+    const mdNew = mkdtempSync(join(tmpdir(), 'jarvis-eval-'))
     const cur = settings.get().voice.nativeModel
-    const curFile = MODELS[cur]?.file ?? MODELS[defaultModelKey()].file
-    symlinkSync(join(app.getPath('userData'), 'models', curFile), join(md, curFile))
-    symlinkSync(model, join(md, MODELS.personal.file))
-    const score = async (key: string): Promise<number> => {
+    const curKey = cur in MODELS && (cur !== 'personal' || existsSync(join(app.getPath('userData'), 'models', MODELS.personal.file))) ? cur : defaultModelKey()
+    symlinkSync(join(app.getPath('userData'), 'models', MODELS[curKey].file), join(mdCur, MODELS[curKey].file))
+    symlinkSync(model, join(mdNew, MODELS.personal.file))
+    const score = async (key: string, md: string): Promise<number> => {
       let why = ''
       const t1 = Date.now()
       const make = (): NativeStt => new NativeStt({ binary: sttBinaryPath(app.getAppPath(), process.resourcesPath, app.isPackaged), modelsDir: md, modelKey: () => key, onState: (st) => st.message && (why = st.message) })
@@ -879,8 +901,11 @@ async function runTraining(items: ReturnType<typeof usableSamples>, auto: boolea
       learnLog(`비교(${key}) ${evalItems.length}문장 ${((Date.now() - t1) / 1000).toFixed(1)}초, 정확도 ${((1 - err / evalItems.length) * 100).toFixed(1)}%`)
       return 1 - err / evalItems.length
     }
-    const before = await score(cur in MODELS ? cur : defaultModelKey())
-    const after = await score('personal').finally(() => rmSync(md, { recursive: true, force: true }))
+    const before = await score(curKey, mdCur)
+    const after = await score('personal', mdNew).finally(() => {
+      rmSync(mdCur, { recursive: true, force: true })
+      rmSync(mdNew, { recursive: true, force: true })
+    })
     const better = after > before + 0.01
     if (better) {
       trainer.adopt(model, join(app.getPath('userData'), 'models'))
@@ -1085,6 +1110,9 @@ async function handleRequest(job: JobInfo): Promise<void> {
     send('ui:side', side)
     return void finishJob(job, side ? '왼쪽 창을 열었습니다.' : '왼쪽 창을 닫았습니다.')
   }
+  const orbIntent = parseOrbIntent(text)
+  if (orbIntent) return void finishJob(job, setOrb(orbIntent === 'out', 'voice'))
+
   const panel = parsePanelIntent(text)
   if (panel !== null) {
     send('ui:panel', panel)
@@ -1359,6 +1387,7 @@ function isKnownCommand(text: string): boolean {
     parseVoiceIntent(t) ||
     timeAnswer(t) ||
     parsePanelIntent(t) !== null ||
+    parseOrbIntent(t) !== null ||
     parseSideIntent(t) !== null ||
     parseDeviceIntent(t) ||
     isRepeatRequest(t) ||
@@ -1758,8 +1787,22 @@ function registerIpc(): void {
   // 호출되면 잠든 화면도 깨운다
   h('win:summon', () => {
     wakeDisplay()
-    showWindow()
+    // 홀로그램을 바탕화면에 꺼내 둔 동안은 큰 창을 띄우지 않고 홀로그램이 반응한다
+    if (orb?.isOpen) orb.open()
+    else showWindow()
   })
+  // ── 바탕화면 홀로그램 ──
+  h('orb:set', (out: boolean) => setOrb(out, 'button'))
+  h('orb:isOpen', () => !!orb?.isOpen)
+  ipcMain.on('orb:push', (_e, p: unknown) => {
+    if (orb?.isOpen) orb.win!.webContents.send('orb:state', p)
+  })
+  ipcMain.on('orb:ready', () => send('orb:need-state', {}))
+  ipcMain.on('orb:drag', (_e, phase: 'start' | 'move' | 'end') => (phase === 'start' ? orb?.dragStart() : phase === 'move' ? orb?.dragMove() : orb?.dragEnd()))
+  ipcMain.on('orb:pass', (_e, on: boolean) => orb?.passThrough(!!on))
+  ipcMain.on('orb:resize', (_e, f: number) => orb?.resize(Math.max(0.5, Math.min(2, Number(f) || 1))))
+  ipcMain.on('orb:menu', () => orb?.menu())
+  ipcMain.on('orb:main', () => showWindow())
   h('power:status', async () => ({ clamshell: await isClamshell(), keepAwake: keepAwake.active }))
   h('app:info', () => ({ platform: process.platform, version: app.getVersion(), userData: app.getPath('userData'), cwd: cwd() }))
 }
@@ -1879,6 +1922,19 @@ app.whenReady().then(() => {
 
   registerIpc()
   createWindow()
+  orb = new DesktopOrb({
+    preload: join(__dirname, '../preload/index.cjs'),
+    load: (w) => {
+      if (process.env.ELECTRON_RENDERER_URL) void w.loadURL(`${process.env.ELECTRON_RENDERER_URL}#orb`)
+      else void w.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'orb' })
+    },
+    get: () => settings.get().orb ?? { open: false, size: 320 },
+    save: (patch) => void settings.update({ orb: patch }),
+    showMain: () => showWindow(),
+    putBack: () => void setOrb(false, 'menu')
+  })
+  // 꺼내 둔 채로 껐으면 다시 켤 때도 바탕화면에
+  if (settings.get().orb?.open) setTimeout(() => orb?.open(), 1200)
   buildTray()
   applyLoginItem()
   applyKeepAwake()
@@ -1906,6 +1962,7 @@ app.on('before-quit', () => {
 })
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  orb?.win?.destroy()
   asker.cancelAll()
   stt?.stop()
   tts?.stop()

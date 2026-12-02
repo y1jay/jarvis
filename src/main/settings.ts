@@ -12,6 +12,8 @@ export const DEFAULT_SETTINGS: JarvisSettings = {
   geminiUseGoogleLogin: true,
   voice: {
     wakeWordEnabled: true,
+    // 이름(프라이데이)을 부를 때만 듣는다 — 대답 뒤 이어 듣지 않음 (2026-11-27 사용자 요청)
+    nameOnly: true,
     // 추가 호출어 (기본 "자비스"와 assistantName 은 자동 포함)
     wakeWords: [],
     ttsEnabled: true,
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: JarvisSettings = {
   },
   camera: { enabled: false, deviceId: null },
   alwaysOnTop: false,
+  orb: { open: false, size: 320 },
   assistantName: '자비스',
   alwaysListen: true,
   keepAwake: true,
