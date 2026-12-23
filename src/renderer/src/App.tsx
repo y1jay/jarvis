@@ -18,12 +18,13 @@ import { GitPanel } from './components/GitPanel'
 import { HistoryPanel } from './components/HistoryPanel'
 import { ProviderPanel } from './components/ProviderPanel'
 import { SettingsPanel } from './components/SettingsPanel'
+import { SchedulePanel } from './components/SchedulePanel'
 import { ApprovalModal } from './components/ApprovalModal'
 import { QuestionCard, type Q } from './components/QuestionCard'
 import { CodeFeed, isShellTool, toFeedLines, toFeedOutput, type FeedLine } from './components/CodeFeed'
 import { AppMirrorPopup, BrowserPopup, DevicePopup, loadRect, overlaps, type PopupKind, type Rect } from './components/StagePanels'
 
-type Tab = 'chat' | 'git' | 'history' | 'memory' | 'settings'
+type Tab = 'chat' | 'git' | 'schedule' | 'history' | 'memory' | 'settings'
 
 const PHASE_TEXT: Record<VoicePhase, string> = {
   off: '음성 꺼짐',
@@ -227,7 +228,7 @@ export function App(): ReactNode {
   const foreignJobs = useRef(new Set<string>())
   const wantsVoice = (jobId: string): boolean => {
     const j = jobsRef.current.find((x) => x.id === jobId)
-    return !!settingsRef.current?.voice.ttsEnabled && !!voice.current && (j?.via === 'voice' || phaseRef.current !== 'off')
+    return !!settingsRef.current?.voice.ttsEnabled && !!voice.current && !j?.silent && (j?.via === 'voice' || phaseRef.current !== 'off')
   }
 
   // ── main 이벤트 ──
@@ -263,6 +264,8 @@ export function App(): ReactNode {
           holo.current?.setState('error')
           setTimeout(() => holo.current?.getState() === 'error' && holo.current?.setState('idle'), 2500)
         }
+        // 텔레그램 등 다른 곳에서 시작한 작업은 PC 가 소리 내어 읽지 않는다
+        if (j.silent) return
         const v = voice.current
         // 영어로 온 답은 흘려 읽지 않았다 → main 이 한국어로 옮긴 답을 통째로 읽는다
         const wasForeign = foreignJobs.current.delete(j.id)
@@ -681,6 +684,7 @@ export function App(): ReactNode {
               [
                 ['chat', '대화'],
                 ['git', 'Git'],
+                ['schedule', '예약'],
                 ['history', '이력'],
                 ['memory', '기억'],
                 ['settings', '설정']
@@ -717,6 +721,7 @@ export function App(): ReactNode {
               <MemoryPanel learning={settings.learning.enabled} onToggle={async (on) => setSettings(await window.jarvis.settings.update({ learning: { enabled: on } }))} />
             )}
             {tab === 'git' && <GitPanel refreshKey={refreshKey} notify={notify} />}
+            {tab === 'schedule' && <SchedulePanel />}
             {tab === 'history' && <HistoryPanel refreshKey={refreshKey} />}
             {tab === 'settings' && <SettingsPanel settings={settings} onSettings={setSettings} />}
           </div>

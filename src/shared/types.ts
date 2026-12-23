@@ -77,6 +77,8 @@ export interface JobInfo {
   notes: string[]
   via: 'voice' | 'text'
   createdAt: number
+  /** true 면 PC 가 소리 내어 읽지 않는다 (텔레그램 등 다른 곳에서 시작한 작업) */
+  silent?: boolean
 }
 
 export type ApprovalKind = 'git-commit' | 'git-push' | 'destructive' | 'tool'
@@ -98,7 +100,7 @@ export interface ApprovalResponse {
   approved: boolean
   reason?: string
   /** 승인 수단 (이력용) */
-  via?: 'click' | 'voice'
+  via?: 'click' | 'voice' | 'telegram'
   /** 음성 승인 시 인식된 문장 */
   transcript?: string
 }
@@ -166,6 +168,17 @@ export interface JarvisSettings {
   actionModel: string
   /** 대화에서 사용자 정보를 학습해 기억할지 */
   learning: { enabled: boolean }
+  /**
+   * 로컬 모델 (Ollama) — 인터넷 없이 이 컴퓨터에서 도는 두뇌
+   *  auto: 모델 연결이 없을 때만 / always: 오프라인 모드(클라우드 모델·외부 전송 안 씀) / off: 쓰지 않음
+   */
+  local: { mode: 'auto' | 'always' | 'off'; model: string; visionModel: string }
+  /** 텔레그램 봇 (휴대폰으로 말 걸기). 토큰은 암호화 저장, 여기엔 연결된 내 채팅만 */
+  telegram: { enabled: boolean; ownerChatId: number | null; ownerName: string | null; botName: string | null }
+  /** 캘린더: 일정 시작 몇 분 전에 알릴지 (0 = 끔). 주소는 암호화 저장 */
+  calendar: { alertMinutes: number }
+  /** 메일: 연결된 계정 (앱 비밀번호는 암호화 저장). 프리셋이 아니면 서버 주소 직접 */
+  mail: { address: string | null; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }
 }
 
 export interface GitFileStatus {
@@ -245,6 +258,31 @@ export type AuditAction =
   | 'memory.delete'
   | 'lexicon.learn'
   | 'lexicon.delete'
+  | 'schedule.add'
+  | 'schedule.fire'
+  | 'schedule.cancel'
+  | 'schedule.missed'
+  | 'local.mode'
+  | 'local.install'
+  | 'local.answer'
+  | 'local.tool'
+  | 'local.vision'
+  | 'calendar.connect'
+  | 'calendar.disconnect'
+  | 'calendar.read'
+  | 'calendar.alert'
+  | 'mail.connect'
+  | 'mail.disconnect'
+  | 'mail.read'
+  | 'mail.send'
+  | 'telegram.connect'
+  | 'telegram.pair'
+  | 'telegram.unpair'
+  | 'telegram.message'
+  | 'telegram.reply'
+  | 'telegram.blocked'
+  | 'telegram.stale'
+  | 'telegram.error'
 
 export interface AuditEntry {
   id: string

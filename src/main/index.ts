@@ -21,7 +21,8 @@ import type { AgentProvider } from './providers/types'
 import { oneShot, commitMessagePrompt } from './oneshot'
 import { isMostlyForeign, translatePrompt } from '../shared/lang'
 import { parseOpenIntent, pickProjectPrompt, ProjectFinder, resolveProject } from './projects'
-import { listApps, openApp, openUrl, parseQuitIntent, quitApp, resolveApp, resolveFolder, resolveSite, revealPath, type AppEntry } from './system'
+import { listApps, openApp, openUrl, parseQuitIntent, quitApp, resolveApp, resolveFolder, resolveSite, revealPath, screenshot as takeScreenshot, type AppEntry } from './system'
+import { AssistantHub } from './hub'
 import { createJarvisTools, JARVIS_TOOL_NAMES } from './jarvisTools'
 import { mentionedProjects, needsPlanning, Orchestrator } from './orchestrator'
 import { ApprovalLexicon, ConversationLog, extractMemoryPrompt, jobToRecord, MemoryStore, parseMemoryExtraction } from './memory'
@@ -143,6 +144,7 @@ let memory: MemoryStore
 let lexicon: ApprovalLexicon
 let sites: SiteStore
 let fastChat: FastChat
+let hub: AssistantHub
 const keepAwake = new KeepAwake()
 function applyKeepAwake(): void {
   const s = settings.get()
@@ -182,6 +184,7 @@ const asker = new Asker({
   show: (q) => {
     if (!win || win.isDestroyed()) return false
     send('jarvis:question', q)
+    hub?.mirrorQuestion(q)
     if (q.kind !== 'secret') send('jarvis:speak', spokenQuestion(q))
     return true
   },
@@ -334,7 +337,7 @@ function sideModel(p: ProviderId): string | undefined {
 /** JARVIS 는 무조건 한국어로 말한다 — AI 답이 영어로 오면 빠른 모델로 한국어로 옮긴다 (실패하면 원문) */
 async function inKorean(text: string, ctx: { jobId?: string; sessionId?: string } = {}): Promise<string> {
   if (!text || !isMostlyForeign(text)) return text
-  if (!(await authStatus('claude')).loggedIn) return text
+  if (!hub.cloudAllowed() || !(await authStatus('claude')).loggedIn) return text
   const t0 = Date.now()
   try {
     const out = await Promise.race([
@@ -357,6 +360,12 @@ function ask(p: ProviderId, prompt: string): Promise<string> {
 }
 
 // ── 승인 ──────────────────────────────────────────────────────────
+function respondApproval(r: ApprovalResponse): void {
+  const fn = pendingApprovals.get(r.id)
+  pendingApprovals.delete(r.id)
+  fn?.(r)
+}
+
 /** renderer 에 승인 창을 띄우고 응답을 기다린다. 모든 요청/결과는 이력에 남는다. */
 function requestApproval(req: Omit<ApprovalRequest, 'id'>, project: string | null = settings.get().projectDir): Promise<ApprovalResponse> {
   const id = randomUUID()
@@ -369,12 +378,14 @@ function requestApproval(req: Omit<ApprovalRequest, 'id'>, project: string | nul
   return new Promise((resolve) => {
     pendingApprovals.set(id, (r) => {
       audit.record({ action: r.approved ? 'approval.approved' : 'approval.denied', provider: req.provider, project, target: req.kind, detail: { requestId: id, reason: r.reason, title: req.title, via: r.via ?? 'click', transcript: r.transcript } })
+      hub?.approvalResolved(id, r.approved, r.via ?? 'click')
       resolve(r)
     })
     if (win!.isMinimized()) win!.restore()
     win!.show()
     win!.focus()
     send('approval:request', full)
+    hub?.mirrorApproval(full)
   })
 }
 
@@ -469,7 +480,8 @@ function jarvisTools(sessionId: string): ReturnType<typeof createJarvisTools> {
     siteLogin: (s) => siteLogin(s),
     startDevice: (platform, name) => startDevice(platform, name),
     stopDevice: () => stopDevice(),
-    openAppInJarvis: (q, a, via) => openAppInJarvis(q, a, via)
+    openAppInJarvis: (q, a, via) => openAppInJarvis(q, a, via),
+    assistant: hub.toolApi
   })
   toolsBySession.set(sessionId, created)
   return created
@@ -562,7 +574,7 @@ function openProject(dir: string, via: 'user' | 'agent' = 'user'): JarvisSetting
 
 /** 학습: 대화에서 사용자 정보 추출 → 기억 (백그라운드) */
 async function learnFrom(job: JobInfo, p: ProviderId): Promise<void> {
-  if (!settings.get().learning.enabled || !job.answer || job.prompt.trim().length < 6) return
+  if (!settings.get().learning.enabled || !hub.cloudAllowed() || !job.answer || job.prompt.trim().length < 6) return
   try {
     const raw = await oneShot(p, extractMemoryPrompt(job.prompt, job.answer, memory.list()), workspaceDir(), auth.envFor(p), sideModel(p))
     const added = memory.add(parseMemoryExtraction(raw), job.id)
@@ -1104,6 +1116,10 @@ async function handleRequest(job: JobInfo): Promise<void> {
   const clock = timeAnswer(text)
   if (clock) return void finishJob(job, clock)
 
+  // 0-0-2) 비서 기능: 예약·타이머 / 일정 / 메일 / 텔레그램 / 로컬 모델·오프라인 모드 / 화면 보기 (AI 를 거치지 않아 즉시)
+  const hubAnswer = await hub.tryHandle(text, { id: job.id, via: job.via })
+  if (hubAnswer !== null) return void finishJob(job, hubAnswer)
+
   // 0-1) 왼쪽 AI 연결 창 / 대화창 열기·닫기
   const side = parseSideIntent(text)
   if (side !== null) {
@@ -1233,7 +1249,7 @@ async function handleRequest(job: JobInfo): Promise<void> {
         else if (url) target = { kind: 'url', url }
       }
       // AI 에게 후보 선택 맡김 (음성 인식으로 영어 이름이 한글로 적힌 경우 등) — 모델이 연결돼 있을 때만
-      if (!target && r.candidates.length === 0 && (await authStatus(p)).loggedIn) {
+      if (!target && r.candidates.length === 0 && hub.cloudAllowed() && (await authStatus(p)).loggedIn) {
         const apps = listApps()
         const pool = [...known, ...apps.map((x) => `app:${x.name}`)]
         note(job, `🔎 "${intent.query}" 찾는 중…`)
@@ -1276,6 +1292,22 @@ async function handleRequest(job: JobInfo): Promise<void> {
       } else if (r.candidates.length > 1) {
         return void finishJob(job, `"${intent.query}" 에 해당하는 프로젝트가 여러 개입니다. 어느 것을 열까요?\n${r.candidates.slice(0, 5).map((c) => `- ${c.path}`).join('\n')}`)
       }
+    }
+  }
+
+  // 5-0) 오프라인 모드: 클라우드 모델·외부 서비스를 쓰지 않고 이 컴퓨터의 로컬 모델만으로
+  if (!generated && settings.get().local.mode === 'always') {
+    note(job, '🔌 오프라인 모드 — 로컬 모델로 처리합니다.')
+    jobLane.set(job.id, 'local')
+    return void finishJob(job, await hub.answerLocal(text))
+  }
+  // 5-1) 모델 연결이 없고 로컬 모델로 할 수 있는 일이면 로그인 창을 열기 전에 로컬 모델이 답한다
+  if (!generated && !(await authStatus(p)).loggedIn) {
+    const off = await hub.offlineFallback(text).catch(() => null)
+    if (off !== null) {
+      note(job, `${PROVIDER_LABEL[p]} 연결이 없어 이 컴퓨터의 로컬 모델이 답했습니다.`)
+      jobLane.set(job.id, 'local')
+      return void finishJob(job, off)
     }
   }
 
@@ -1396,12 +1428,13 @@ function isKnownCommand(text: string): boolean {
     parseReleaseIntent(t) ||
     parseSiteLoginIntent(t) ||
     parseQuitIntent(t) ||
-    parseOpenIntent(t)
+    parseOpenIntent(t) ||
+    hub?.isIntent(t)
   )
 }
 
 async function correctHeard(raw: string, q: { question?: string; options?: string[] }): Promise<string> {
-  if (!settings.get().voice.contextCorrection || !(await authStatus('claude')).loggedIn) return raw
+  if (!settings.get().voice.contextCorrection || !hub.cloudAllowed() || !(await authStatus('claude')).loggedIn) return raw
   if (!q.options?.length && isKnownCommand(raw)) return raw
   const t0 = Date.now()
   const recent = [talk.recentText(3, settings.get().assistantName), q.question ? `${settings.get().assistantName}: ${q.question}` : ''].filter(Boolean).join('\n')
@@ -1417,7 +1450,7 @@ async function correctHeard(raw: string, q: { question?: string; options?: strin
 let lastVoiceJob: { job: JobInfo; at: number } | null = null
 
 /** 요청 하나를 작업(Job)으로 시작 — 화면/음성 입력, 그리고 질문 도중 다른 요청을 하신 경우 */
-function startJob(prompt: string, via: 'voice' | 'text' = 'text'): { jobId: string } {
+function startJob(prompt: string, via: 'voice' | 'text' = 'text', opts: { silent?: boolean } = {}): { jobId: string } {
   lastActivity = Date.now()
   // 말을 잠깐 쉬었다가 이어서 한 경우: 아직 처리 중인 앞 요청을 멈추고 둘을 합쳐서 다시
   const prev = lastVoiceJob
@@ -1430,7 +1463,7 @@ function startJob(prompt: string, via: 'voice' | 'text' = 'text'): { jobId: stri
     prompt = merged
   }
   const s = settings.get()
-  const job: JobInfo = { id: randomUUID(), prompt, status: 'planning', tasks: [], notes: [], via, createdAt: Date.now() }
+  const job: JobInfo = { id: randomUUID(), prompt, status: 'planning', tasks: [], notes: [], via, createdAt: Date.now(), silent: opts.silent }
   if (via === 'voice') lastVoiceJob = { job, at: Date.now() }
   audit.record({ action: 'agent.prompt', provider: s.provider, project: s.projectDir, detail: { prompt: prompt.slice(0, 2000), jobId: job.id, via } })
   // 응답(jobId)이 renderer 에 먼저 도착하도록 다음 틱에 시작
@@ -1460,6 +1493,7 @@ function startJob(prompt: string, via: 'voice' | 'text' = 'text'): { jobId: stri
         if (via === 'voice' && job.status === 'done' && settings.get().voice.learning) speechLex.learnWords(job.prompt)
         refreshBrain()
         send('jarvis:job-done', structuredClone(job))
+        hub.onJobDone(job)
         void learnFrom(job, settings.get().provider)
       })
   }, 0)
@@ -1470,6 +1504,7 @@ function registerIpc(): void {
   const h = <A extends unknown[], R>(ch: string, fn: (...a: A) => R | Promise<R>): void => {
     ipcMain.handle(ch, (_e, ...args) => fn(...(args as A)))
   }
+  hub.registerIpc(h)
 
   // ── settings / project ──
   h('settings:get', () => settings.get())
@@ -1556,11 +1591,7 @@ function registerIpc(): void {
   })
 
   // ── 승인 + 음성 승인 학습 ──
-  h('approval:respond', (r: ApprovalResponse) => {
-    const fn = pendingApprovals.get(r.id)
-    pendingApprovals.delete(r.id)
-    fn?.(r)
-  })
+  h('approval:respond', (r: ApprovalResponse) => respondApproval(r))
   /** 음성 대답 판정: 학습 사전 → 규칙 → AI. AI 가 판정한 표현은 학습한다. */
   h('voice:classifyApproval', async (utterance: string, title: string, detail: string): Promise<{ decision: ApprovalDecision | null; source: string }> => {
     let decision: ApprovalDecision | null = null
@@ -1574,7 +1605,7 @@ function registerIpc(): void {
       if (decision) source = 'rule'
       else {
         const p = settings.get().provider
-        if ((await authStatus(p)).loggedIn) {
+        if (hub.cloudAllowed() && (await authStatus(p)).loggedIn) {
           try {
             decision = parseClassification(await oneShot(p, classifyApprovalPrompt(title, detail, utterance), workspaceDir(), auth.envFor(p), sideModel(p)))
             if (decision) {
@@ -1881,6 +1912,48 @@ app.whenReady().then(() => {
   memory = new MemoryStore(join(ud, 'memory', 'memory.json'))
   lexicon = new ApprovalLexicon(join(ud, 'memory', 'approval-lexicon.json'))
   sites = new SiteStore(join(ud, 'sites.json'))
+  hub = new AssistantHub({
+    userData: ud,
+    settings,
+    secrets,
+    audit: (i) => audit.record(i),
+    send: (ch, p) => send(ch, p),
+    speak: (t) => send('jarvis:speak', t),
+    notify: (title, body) => new Notification({ title, body }).show(),
+    ask: (q, opts) => askUser(q, { ...opts, from: 'JARVIS' }),
+    approve: async (title, detail) => (await requestApproval({ kind: 'tool', provider: 'jarvis', title, detail }, null)).approved,
+    startJob: (p, via, opts) => startJob(p, via, opts),
+    interrupt: async () => {
+      const running = await orch.interruptAll()
+      audit.record({ action: 'agent.interrupt', provider: settings.get().provider, project: settings.get().projectDir, detail: { via: 'telegram', running } })
+    },
+    respondApproval: (r) => respondApproval(r),
+    pendingQuestions: () => asker.list(),
+    answerQuestion: (id, v) => asker.answer(id, v),
+    screenshot: () => takeScreenshot(),
+    openApp: async (name) => {
+      const r = await openAppInJarvis(name, resolveApp(name, listApps()), 'local-model')
+      return r.message
+    },
+    openFolder: async (name) => {
+      const f = resolveFolder(name) ?? name
+      const r = await revealPath(f)
+      audit.record({ action: 'system.path.open', provider: 'jarvis', target: f, detail: { query: name, via: 'local-model' } })
+      return r.message
+    },
+    openUrl: async (url) => {
+      if (!/^https?:\/\//i.test(url)) return 'https 주소만 열 수 있어요.'
+      const r = await openUrl(url)
+      audit.record({ action: 'system.url.open', provider: 'jarvis', target: url, detail: { via: 'local-model' } })
+      return r.message
+    },
+    assistantName: () => settings.get().assistantName,
+    memory: () => memoryText(),
+    hasCloud: async () => {
+      for (const p of ['claude', 'gpt', 'gemini'] as ProviderId[]) if ((await authStatus(p)).loggedIn) return true
+      return false
+    }
+  })
   orch = buildOrchestrator()
   // 이전에 열려 있던 프로젝트로 첫 세션 준비
   const s0 = settings.get()
@@ -1906,7 +1979,7 @@ app.whenReady().then(() => {
   // 첫 대답이 느리지 않도록 AI 프로세스를 미리 띄워 둔다 (로그인되어 있을 때만)
   setTimeout(() => {
     void authStatus('claude').then((st) => {
-      if (!st.loggedIn) return
+      if (!st.loggedIn || !hub.cloudAllowed()) return
       fastChat.warm()
       if (settings.get().voice.contextCorrection) corrector.warm()
       // 고른 목소리 엔진도 미리 올려 둔다 (첫 대답이 늦지 않게)
@@ -1938,6 +2011,8 @@ app.whenReady().then(() => {
   buildTray()
   applyLoginItem()
   applyKeepAwake()
+  // 예약·캘린더 알림·텔레그램 시작 (꺼져 있던 동안 지난 예약은 여기서 처리)
+  hub.start()
   // 잠자기에서 깨어나거나 잠금 해제되면 마이크를 다시 연결 (장치가 바뀌었을 수 있음)
   powerMonitor.on('resume', () => send('voice:restart', { reason: 'resume' }))
   powerMonitor.on('unlock-screen', () => send('voice:restart', { reason: 'unlock' }))
@@ -1961,6 +2036,7 @@ app.on('before-quit', () => {
   quitting = true
 })
 app.on('will-quit', () => {
+  hub?.stop()
   globalShortcut.unregisterAll()
   orb?.win?.destroy()
   asker.cancelAll()

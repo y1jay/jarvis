@@ -1,7 +1,6 @@
-// API 키 보관. OS 키체인 기반 암호화(safeStorage) 가능하면 암호화, 아니면 저장 거부.
+// API 키·연동 비밀(메일 앱 비밀번호, 텔레그램 토큰, 캘린더 주소) 보관. OS 키체인 기반 암호화(safeStorage) 가능하면 암호화, 아니면 저장 거부.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { ProviderId } from '../shared/types'
 
 export interface Cipher {
   isEncryptionAvailable(): boolean
@@ -10,7 +9,7 @@ export interface Cipher {
 }
 
 export class SecretStore {
-  private data: Partial<Record<ProviderId, string>> = {}
+  private data: Record<string, string> = {}
   constructor(
     private readonly file: string,
     private readonly cipher: Cipher
@@ -25,11 +24,11 @@ export class SecretStore {
     }
   }
 
-  has(p: ProviderId): boolean {
+  has(p: string): boolean {
     return !!this.data[p]
   }
 
-  get(p: ProviderId): string | undefined {
+  get(p: string): string | undefined {
     const v = this.data[p]
     if (!v) return undefined
     try {
@@ -39,13 +38,13 @@ export class SecretStore {
     }
   }
 
-  set(p: ProviderId, key: string): void {
+  set(p: string, key: string): void {
     if (!this.cipher.isEncryptionAvailable()) throw new Error('OS 암호화 저장소를 사용할 수 없어 API 키를 저장하지 않습니다.')
     this.data[p] = this.cipher.encryptString(key).toString('base64')
     this.save()
   }
 
-  clear(p: ProviderId): void {
+  clear(p: string): void {
     delete this.data[p]
     this.save()
   }

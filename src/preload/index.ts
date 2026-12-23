@@ -15,6 +15,31 @@ import type {
   ProviderId
 } from '../shared/types'
 
+export interface ScheduledTaskInfo {
+  id: string
+  kind: 'reminder' | 'prompt'
+  text: string
+  timer?: boolean
+  at: number
+  repeat?: unknown
+  label: string
+  createdAt: number
+  via: string
+  status: 'active' | 'done' | 'cancelled'
+  firedCount: number
+  lastFiredAt?: number
+}
+export interface ScheduleSnapshot {
+  active: ScheduledTaskInfo[]
+  recent: ScheduledTaskInfo[]
+}
+export interface HubStatus {
+  local: { mode: 'auto' | 'always' | 'off'; up: boolean; models: string[]; textModel: string | null; toolModel: string | null; visionModel: string | null }
+  telegram: { connected: boolean; paired: boolean; botName: string | null; ownerName: string | null }
+  calendar: { sources: string[]; alertMinutes: number }
+  mail: { address: string | null }
+}
+
 const invoke = <T>(ch: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(ch, ...args)
 function on<T>(ch: string, cb: (p: T) => void): () => void {
   const fn = (_e: unknown, p: T): void => cb(p)
@@ -141,6 +166,22 @@ const api = {
     report: (list: Array<{ name: string; lang: string }>) => invoke<void>('voice:report', list),
     classifyApproval: (utterance: string, title: string, detail: string) => invoke<{ decision: 'approve' | 'deny' | null; source: string }>('voice:classifyApproval', utterance, title, detail),
     learnApproval: (utterance: string, decision: 'approve' | 'deny') => invoke<LexiconEntry | null>('voice:learnApproval', utterance, decision)
+  },
+  /** 알림·타이머·반복 예약 */
+  schedule: {
+    list: () => invoke<ScheduleSnapshot>('schedule:list'),
+    add: (text: string) => invoke<{ ok: boolean; message: string }>('schedule:add', text),
+    cancel: (id: string) => invoke<boolean>('schedule:cancel', id),
+    onChanged: (cb: (s: ScheduleSnapshot) => void) => on('schedule:changed', cb)
+  },
+  /** 비서 연동 (로컬 모델·텔레그램·캘린더·메일) */
+  hub: {
+    status: () => invoke<HubStatus>('hub:status'),
+    /** telegram-connect | telegram-disconnect | calendar-connect | calendar-disconnect | mail-connect | mail-disconnect | local-install | offline-on | offline-off */
+    action: (a: string) => invoke<string>('hub:action', a),
+    setAlertMinutes: (n: number) => invoke<number>('hub:setAlertMinutes', n),
+    onChanged: (cb: () => void) => on('hub:changed', cb),
+    onLocalState: (cb: (s: { state: 'installing' | 'ready' | 'error'; model: string; pct?: number; status?: string; message?: string }) => void) => on('local:state', cb)
   },
   sites: {
     list: () => invoke<Array<{ key: string; name: string; domain: string; connectedAt: string }>>('sites:list'),

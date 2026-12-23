@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { JarvisSettings, PermissionModeSetting, ProviderId } from '../../../shared/types'
 import { PROVIDER_LABEL } from '../../../shared/types'
+import { IntegrationsPanel } from './IntegrationsPanel'
 
 const MODES: Array<[PermissionModeSetting, string]> = [
   ['auto', '알아서 진행 (권장) — 안전한 작업은 자동, 위험하면 확인'],
@@ -36,6 +37,8 @@ export function SettingsPanel({ settings, onSettings }: { settings: JarvisSettin
 
   return (
     <div className="settings panel-pad">
+      <IntegrationsPanel />
+
       <div className="set-group">
         <div className="set-title">모델 (비우면 각 CLI 기본값)</div>
         {(Object.keys(PROVIDER_LABEL) as ProviderId[]).map((p) => (

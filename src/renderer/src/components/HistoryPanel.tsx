@@ -23,7 +23,32 @@ const ACTION_LABEL: Record<string, string> = {
   'system.url.open': '웹 열기',
   'system.path.open': '폴더/파일 열기',
   'system.screenshot': '스크린샷',
-  'system.clipboard.write': '클립보드 복사'
+  'system.clipboard.write': '클립보드 복사',
+  'schedule.add': '예약 추가',
+  'schedule.fire': '예약 실행',
+  'schedule.missed': '놓친 예약 처리',
+  'schedule.cancel': '예약 취소',
+  'local.mode': '로컬 모델 모드',
+  'local.install': '로컬 모델 설치',
+  'local.answer': '로컬 모델 답변',
+  'local.tool': '로컬 모델 도구',
+  'local.vision': '로컬 화면 보기',
+  'calendar.connect': '캘린더 연결',
+  'calendar.disconnect': '캘린더 해제',
+  'calendar.read': '일정 읽기',
+  'calendar.alert': '일정 알림',
+  'mail.connect': '메일 연결',
+  'mail.disconnect': '메일 해제',
+  'mail.read': '메일 읽기',
+  'mail.send': '메일 보냄',
+  'telegram.connect': '텔레그램 연결',
+  'telegram.pair': '텔레그램 페어링',
+  'telegram.unpair': '텔레그램 해제',
+  'telegram.message': '텔레그램 수신',
+  'telegram.reply': '텔레그램 답장',
+  'telegram.blocked': '텔레그램 차단',
+  'telegram.stale': '텔레그램 오래된 메시지',
+  'telegram.error': '텔레그램 오류'
 }
 
 const FILTERS: Array<[string, string]> = [
@@ -33,7 +58,12 @@ const FILTERS: Array<[string, string]> = [
   ['approval', '승인'],
   ['auth', '인증'],
   ['agent', '명령'],
-  ['system', '시스템']
+  ['system', '시스템'],
+  ['schedule', '예약'],
+  ['mail', '메일'],
+  ['calendar', '캘린더'],
+  ['telegram', '텔레그램'],
+  ['local', '로컬 모델']
 ]
 
 function summary(e: AuditEntry): string {
@@ -44,6 +74,12 @@ function summary(e: AuditEntry): string {
   if (e.action.startsWith('approval') && d.via === 'voice') return `${String(d.title ?? '')} · 🎙 "${String(d.transcript ?? '')}"`
   if (e.action.startsWith('approval')) return String(d.title ?? e.target ?? '')
   if (e.action === 'auth.login') return d.success ? '성공' : '실패'
+  if (e.action.startsWith('schedule.')) return `${String(d.label ?? '')} ${String(d.text ?? '') || (d.kind === 'reminder' ? '' : '')}${d.lateMs && Number(d.lateMs) > 90000 ? ` · ${Math.round(Number(d.lateMs) / 60000)}분 늦음` : ''}`.trim()
+  if (e.action === 'mail.send') return `${e.target ?? ''} — ${String(d.subject ?? '')}${d.error ? ` ⚠ ${String(d.error)}` : ''}`
+  if (e.action === 'mail.read' || e.action === 'calendar.read') return `${e.target ?? ''} ${String(d.count ?? d.events ?? '')}건`
+  if (e.action === 'calendar.alert') return `${String(d.summary ?? '')} (${String(d.inMin ?? '')}분 전)`
+  if (e.action.startsWith('telegram.')) return [e.target, d.chars ? `${String(d.chars)}자` : '', d.name, d.ageMin ? `${String(d.ageMin)}분 전 메시지` : '', d.message].filter(Boolean).join(' · ')
+  if (e.action.startsWith('local.')) return [e.target, d.mode, d.ms ? `${String(d.ms)}ms` : '', d.before ? `${String(d.before)} → ${String(d.after)}` : ''].filter(Boolean).join(' · ')
   return e.target ?? (d.paths ? String(d.paths) : '')
 }
 

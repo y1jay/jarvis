@@ -43,7 +43,11 @@ export const DEFAULT_SETTINGS: JarvisSettings = {
   fastLane: true,
   fastModel: 'sonnet',
   actionModel: 'sonnet',
-  learning: { enabled: true }
+  learning: { enabled: true },
+  local: { mode: 'auto', model: '', visionModel: '' },
+  telegram: { enabled: false, ownerChatId: null, ownerName: null, botName: null },
+  calendar: { alertMinutes: 10 },
+  mail: { address: null, imapHost: '', imapPort: 993, smtpHost: '', smtpPort: 465 }
 }
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? (T[K] extends unknown[] ? T[K] : DeepPartial<T[K]>) : T[K] }

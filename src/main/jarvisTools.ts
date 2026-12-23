@@ -8,7 +8,20 @@ import type { DeviceHub, Platform } from './devices'
 import { listApps, openFile, openUrl, quitApp, resolveApp, resolveFolder, revealPath, screenshot, type AppEntry } from './system'
 import { normalizeCode, type QuestionKind } from './asker'
 
+/** 비서 기능(예약·캘린더·메일·로컬 화면 보기) — AssistantHub 가 구현 */
+export interface AssistantToolApi {
+  scheduleAdd: (request: string) => string
+  scheduleList: () => string
+  scheduleCancel: (target: string) => string
+  calendarAgenda: (range: string) => Promise<string>
+  mailList: (kind: 'unread' | 'recent' | 'from' | 'text', value: string | undefined, limit: number) => Promise<string>
+  /** 보내기 전에 사용자 승인을 반드시 받는다 (구현 쪽에서 강제) */
+  mailSend: (to: string[], subject: string, body: string) => Promise<string>
+  describeScreenLocal: (question?: string) => Promise<string>
+}
+
 export interface JarvisToolHost {
+  assistant: AssistantToolApi
   audit: (i: AuditInput) => void
   requestProjectSwitch: (query: string) => Promise<{ path?: string; message: string }>
   clipboardRead: () => string | Promise<string>
@@ -51,6 +64,8 @@ export function createJarvisTools(host: JarvisToolHost) {
       '- 비밀번호/인증번호는 browser_fill_secret 또는 type_secret 으로만 입력한다. 값을 ask_user 로 묻지 않는다.',
       '- "구글로 로그인": 페이지의 "Google로 로그인/Sign in with Google" 을 클릭 → 계정 선택 화면이면 계정 목록을 ask_user(options) 로 묻고 클릭 → 비밀번호는 browser_fill_secret.',
       '- 데스크톱 앱 조작은 screenshot → Read 로 화면 확인 → click/type_text/key. 카톡/슬랙 메시지는 send_message.',
+      '- 알림·타이머·반복 예약은 schedule_* 도구 (PC 가 켜져 있을 때 울린다). 일정은 calendar_agenda, 메일은 mail_list(읽기 전용) / mail_send(보내기 전 사용자 승인 필수).',
+      '- 화면을 이 컴퓨터 밖으로 보내고 싶지 않다고 하면 screenshot 대신 screen_describe_local (로컬 모델이 화면을 설명).',
       '- 앱 확인은 device_* 도구 (안드로이드 에뮬레이터 / 아이폰 시뮬레이터). 화면은 device_screenshot 후 Read 로 보고, 좌표는 그 이미지 픽셀 기준. iOS 는 device_tap_label 로 버튼 이름을 눌러도 된다.'
     ].join('\n'),
     tools: [
@@ -224,6 +239,19 @@ export function createJarvisTools(host: JarvisToolHost) {
       ),
       tool('browser_screenshot', '내장 브라우저 화면 캡처 → PNG 경로 (Read 로 보기)', {}, async () => guard(async () => text(await host.browser.screenshot()))),
 
+      // ── 비서: 예약·타이머 / 캘린더 / 메일 / 로컬 화면 보기 ──
+      tool('schedule_add', '알림·타이머·반복 예약을 만든다. request 에 사용자가 말한 시간 표현 그대로 넣는다 (예: "10분 뒤에 알려줘", "내일 오전 9시에 회의 알려줘", "매일 오전 8시에 오늘 일정 정리해줘"). PC 가 켜져 있을 때 울리고, 꺼져 있던 동안 지난 것은 켜질 때 처리한다.', { request: z.string() }, async ({ request }) => text(host.assistant.scheduleAdd(request))),
+      tool('schedule_list', '걸려 있는 알림·타이머·반복 예약 목록', {}, async () => text(host.assistant.scheduleList())),
+      tool('schedule_cancel', '알림·타이머 취소. target: "all"(전부) / "last"(가장 최근 것) / 문구 일부', { target: z.string() }, async ({ target }) => text(host.assistant.scheduleCancel(target))),
+      tool('calendar_agenda', '연결된 캘린더의 일정 읽기(읽기 전용)', { range: z.enum(['today', 'tomorrow', 'week', 'next_week', 'next']) }, async ({ range }) => guard(async () => text(await host.assistant.calendarAgenda(range)))),
+      tool('mail_list', '연결된 메일함 읽기(읽기 전용, 읽음 표시 안 바뀜). kind: unread(안 읽은 것) / recent(최근) / from(보낸 사람 검색) / text(본문 검색). 보낸 사람·제목·날짜·미리보기를 돌려준다.', { kind: z.enum(['unread', 'recent', 'from', 'text']), value: z.string().optional(), limit: z.number().optional() }, async ({ kind, value, limit }) =>
+        guard(async () => text(await host.assistant.mailList(kind, value, limit ?? 8)))
+      ),
+      tool('mail_send', '메일 보내기. 호출하면 사용자에게 받는 사람·제목·본문 전체를 보여 주고 승인을 받는다. 승인 없이는 절대 보내지 않는다. 사용자가 시킨 내용만 보낸다.', { to: z.array(z.string()), subject: z.string(), body: z.string() }, async ({ to, subject, body }) =>
+        guard(async () => text(await host.assistant.mailSend(to, subject, body)))
+      ),
+      tool('screen_describe_local', '지금 화면을 로컬 모델이 설명한다 (화면이 이 컴퓨터 밖으로 나가지 않음). 로컬 비전 모델이 없으면 없다고 알려 준다.', { question: z.string().optional() }, async ({ question }) => guard(async () => text(await host.assistant.describeScreenLocal(question)))),
+
       // ── 테스트 기기 (안드로이드 에뮬레이터 / 아이폰 시뮬레이터) ──
       tool('device_list', '사용 가능한 기기 목록 (아이폰 시뮬레이터, 안드로이드 AVD)', {}, async () =>
         guard(async () => text((await host.devices.choices()).map((c) => `${c.platform}: ${c.label}`).join('\n') || '(없음)'))
@@ -247,5 +275,6 @@ export const JARVIS_TOOL_NAMES = [
   'ask_user', 'list_apps', 'open_app', 'quit_app', 'open_url_external', 'open_path', 'open_project', 'screenshot', 'clipboard_read', 'clipboard_write', 'notify',
   'activate_app', 'type_text', 'type_secret', 'key', 'click', 'send_message',
   'browser_login', 'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_fill_secret', 'browser_upload', 'browser_navigate', 'browser_screenshot',
+  'schedule_add', 'schedule_list', 'schedule_cancel', 'calendar_agenda', 'mail_list', 'mail_send', 'screen_describe_local',
   'device_list', 'device_start', 'device_stop', 'device_screenshot', 'device_tap', 'device_tap_label', 'device_swipe', 'device_type', 'device_key', 'device_ui', 'device_install', 'device_launch'
 ].map((t) => `mcp__jarvis__${t}`)
